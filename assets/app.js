@@ -3,41 +3,68 @@
   const gate = document.getElementById("gate"), app = document.getElementById("app");
   const input = document.getElementById("password"), error = document.getElementById("error");
   const submit = document.getElementById("unlock"), logout = document.getElementById("logout");
+  const rememberBox = document.getElementById("remember"), rememberRow = document.getElementById("remember-row");
+  const store = VNSL.unlockStore;
+  // Không có IndexedDB thì không hứa "nhớ thiết bị".
+  if (rememberRow && !(store && store.isSupported())) rememberRow.hidden = true;
   let generation = 0;
-  async function unlock(password) {
+  async function fetchData() {
+    if (!window.isSecureContext || !crypto.subtle) throw new Error("Cần mở trang bằng HTTPS hoặc localhost.");
+    const response = await fetch("data.enc", { cache: "no-store" });
+    if (!response.ok) throw new Error("Chưa tải được dữ liệu. Hãy thử lại.");
+    return response.arrayBuffer();
+  }
+  function showGate(message) {
+    input.value = "";
+    app.replaceChildren(); app.hidden = true; gate.hidden = false; logout.hidden = true;
+    error.textContent = message || "";
+    input.focus();
+  }
+  /* secret: mật khẩu vừa gõ, mật khẩu trong phiên tab, hoặc khoá AES đã nhớ trên thiết bị. */
+  async function unlock(secret, opts) {
     const attempt = ++generation;
+    const fromKey = VNSL.isCryptoKey(secret);
     submit.disabled = true;
     error.textContent = "Đang mở nội dung…";
     try {
-      if (!window.isSecureContext || !crypto.subtle) throw new Error("Cần mở trang bằng HTTPS hoặc localhost.");
-      const response = await fetch("data.enc", { cache: "no-store" });
-      if (!response.ok) throw new Error("Chưa tải được dữ liệu. Hãy thử lại.");
-      const payload = await VNSL.decryptBuffer(await response.arrayBuffer(), password);
+      const buffer = (opts && opts.buffer) || await fetchData();
+      const payload = await VNSL.decryptBuffer(buffer, secret);
       if (attempt !== generation) return;
       if (typeof payload.html !== "string") throw new Error("Nội dung không hợp lệ.");
       app.innerHTML = payload.html;
-      VNSL.savePassword(password);
+      if (!fromKey) {
+        VNSL.savePassword(secret);
+        if (opts && opts.remember && store) {
+          try { await store.save(await VNSL.keyFor(buffer, secret), VNSL.fingerprint(buffer)); } catch (_) {}
+        }
+      }
       input.value = "";
       error.textContent = "";
       gate.hidden = true; app.hidden = false; logout.hidden = false;
     } catch (err) {
       VNSL.clearPassword();
-      input.value = "";
-      app.replaceChildren(); app.hidden = true; gate.hidden = false; logout.hidden = true;
-      error.textContent = err.message || "Không mở được nội dung.";
-      input.focus();
+      if (fromKey && store) await store.clear();  // khoá không còn mở được thì bỏ, không thử mãi
+      showGate(err.message || "Không mở được nội dung.");
     } finally { submit.disabled = false; }
   }
   document.getElementById("gate-form").addEventListener("submit", event => {
-    event.preventDefault(); unlock(input.value);
+    event.preventDefault(); unlock(input.value, { remember: !!(rememberBox && rememberBox.checked) });
   });
-  logout.addEventListener("click", () => {
+  logout.addEventListener("click", async () => {
     generation++;
-    VNSL.clearPassword(); app.replaceChildren(); input.value = "";
-    app.hidden = true; gate.hidden = false; logout.hidden = true;
-    error.textContent = "Đã đăng xuất."; history.replaceState(null, "", location.pathname); input.focus();
+    VNSL.clearPassword();
+    if (store) await store.clear();  // đăng xuất = quên luôn thiết bị này
+    showGate("Đã đăng xuất.");
+    history.replaceState(null, "", location.pathname);
   });
-  let remembered = VNSL.loadPassword();
-  if (remembered) unlock(remembered);
-  remembered = null;
+  (async function autoUnlock() {
+    let remembered = VNSL.loadPassword();
+    if (remembered) { unlock(remembered); remembered = null; return; }
+    if (!store || !store.isSupported()) return;
+    try {
+      const buffer = await fetchData();
+      const key = await store.load(VNSL.fingerprint(buffer));
+      if (key) unlock(key, { buffer });
+    } catch (_) { /* không mở tự động được thì để người dùng gõ mật khẩu */ }
+  })();
 })();

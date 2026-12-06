@@ -5,7 +5,7 @@
 (function () {
   "use strict";
   const PW_KEY = "vnsl.site.pw";
-  async function decryptBuffer(buffer, password) {
+  function header(buffer) {
     if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 53) throw new Error("Tệp mã hoá không hợp lệ.");
     const view = new DataView(buffer);
     const magic = new TextDecoder().decode(new Uint8Array(buffer, 0, 4));
@@ -16,11 +16,30 @@
     const salt = new Uint8Array(buffer, 9, 16);
     const iv = new Uint8Array(buffer, 25, 12);
     const ciphertext = new Uint8Array(buffer, 37);
+    return { iterations, salt, iv, ciphertext };
+  }
+  /* Khoá AES dẫn xuất từ mật khẩu, không xuất ra được (extractable=false):
+   * "Nhớ thiết bị" lưu khoá này vào IndexedDB, không bao giờ lưu mật khẩu. */
+  async function deriveKey(password, salt, iterations) {
     const passwordKey = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
-    const key = await crypto.subtle.deriveKey(
+    return crypto.subtle.deriveKey(
       { name: "PBKDF2", hash: "SHA-256", salt, iterations }, passwordKey,
       { name: "AES-GCM", length: 256 }, false, ["decrypt"]
     );
+  }
+  function isCryptoKey(value) {
+    return typeof CryptoKey !== "undefined" ? value instanceof CryptoKey
+      : !!value && typeof value === "object" && typeof value.algorithm === "object";
+  }
+  async function keyFor(buffer, password) { const h = header(buffer); return deriveKey(password, h.salt, h.iterations); }
+  /* Gắn khoá đã nhớ với salt + số vòng; đổi mật khẩu thì salt đổi và khoá cũ bị bỏ. */
+  function fingerprint(buffer) {
+    const h = header(buffer);
+    return Array.from(h.salt, b => b.toString(16).padStart(2, "0")).join("") + ":" + h.iterations;
+  }
+  async function decryptBuffer(buffer, secret) {
+    const { iterations, salt, iv, ciphertext } = header(buffer);
+    const key = isCryptoKey(secret) ? secret : await deriveKey(secret, salt, iterations);
     let compressed;
     try {
       compressed = await crypto.subtle.decrypt({ name: "AES-GCM", iv, tagLength: 128 }, key, ciphertext);
@@ -32,5 +51,5 @@
   function savePassword(value) { try { sessionStorage.setItem(PW_KEY, value); } catch (_) {} }
   function loadPassword() { try { return sessionStorage.getItem(PW_KEY); } catch (_) { return null; } }
   function clearPassword() { try { sessionStorage.removeItem(PW_KEY); } catch (_) {} }
-  window.VNSL = { decryptBuffer, savePassword, loadPassword, clearPassword };
+  window.VNSL = Object.assign(window.VNSL || {}, { decryptBuffer, keyFor, fingerprint, isCryptoKey, savePassword, loadPassword, clearPassword });
 })();
