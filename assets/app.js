@@ -8,6 +8,9 @@
   // Không có IndexedDB thì không hứa "nhớ thiết bị".
   if (rememberRow && !(store && store.isSupported())) rememberRow.hidden = true;
   let generation = 0;
+  function withTimeout(promise, ms, fallback) {
+    return Promise.race([promise, new Promise(resolve => setTimeout(() => resolve(fallback), ms))]);
+  }
   async function fetchData() {
     if (!window.isSecureContext || !crypto.subtle) throw new Error("Cần mở trang bằng HTTPS hoặc localhost.");
     const response = await fetch("data.enc", { cache: "no-store" });
@@ -32,18 +35,21 @@
       if (attempt !== generation) return;
       if (typeof payload.html !== "string") throw new Error("Nội dung không hợp lệ.");
       app.innerHTML = payload.html;
-      if (!fromKey) {
-        VNSL.savePassword(secret);
-        if (opts && opts.remember && store) {
-          try { await store.save(await VNSL.keyFor(buffer, secret), VNSL.fingerprint(buffer)); } catch (_) {}
-        }
-      }
       input.value = "";
       error.textContent = "";
       gate.hidden = true; app.hidden = false; logout.hidden = false;
+      if (!fromKey) {
+        VNSL.savePassword(secret);
+        // Lưu khoá sau khi đã hiện nội dung, có hạn giờ: IndexedDB trên iOS Safari đôi khi treo,
+        // không được để màn hình kẹt ở "Đang mở nội dung…".
+        if (opts && opts.remember && store) {
+          VNSL.keyFor(buffer, secret).then(key => withTimeout(store.save(key, VNSL.fingerprint(buffer)), 5000, false))
+            .catch(() => {});
+        }
+      }
     } catch (err) {
       VNSL.clearPassword();
-      if (fromKey && store) await store.clear();  // khoá không còn mở được thì bỏ, không thử mãi
+      if (fromKey && store) await withTimeout(store.clear(), 3000, false);  // khoá không còn mở được thì bỏ, không thử mãi
       showGate(err.message || "Không mở được nội dung.");
     } finally { submit.disabled = false; }
   }
@@ -53,7 +59,7 @@
   logout.addEventListener("click", async () => {
     generation++;
     VNSL.clearPassword();
-    if (store) await store.clear();  // đăng xuất = quên luôn thiết bị này
+    if (store) await withTimeout(store.clear(), 3000, false);  // đăng xuất = quên luôn thiết bị này
     showGate("Đã đăng xuất.");
     history.replaceState(null, "", location.pathname);
   });
@@ -63,7 +69,7 @@
     if (!store || !store.isSupported()) return;
     try {
       const buffer = await fetchData();
-      const key = await store.load(VNSL.fingerprint(buffer));
+      const key = await withTimeout(store.load(VNSL.fingerprint(buffer)), 4000, null);
       if (key) unlock(key, { buffer });
     } catch (_) { /* không mở tự động được thì để người dùng gõ mật khẩu */ }
   })();
