@@ -32,6 +32,14 @@
       : !!value && typeof value === "object" && typeof value.algorithm === "object";
   }
   async function keyFor(buffer, password) { const h = header(buffer); return deriveKey(password, h.salt, h.iterations); }
+  /* Bản dự phòng khi IndexedDB không giữ được CryptoKey (một số iPhone/Safari): 32 byte khoá thô,
+   * vẫn KHÔNG phải mật khẩu; importRawKey trả lại khoá không xuất được để giải mã. */
+  async function rawKeyFor(buffer, password) {
+    const h = header(buffer);
+    const passwordKey = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+    return crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: h.salt, iterations: h.iterations }, passwordKey, 256);
+  }
+  function importRawKey(raw) { return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["decrypt"]); }
   /* Gắn khoá đã nhớ với salt + số vòng; đổi mật khẩu thì salt đổi và khoá cũ bị bỏ. */
   function fingerprint(buffer) {
     const h = header(buffer);
@@ -51,5 +59,5 @@
   function savePassword(value) { try { sessionStorage.setItem(PW_KEY, value); } catch (_) {} }
   function loadPassword() { try { return sessionStorage.getItem(PW_KEY); } catch (_) { return null; } }
   function clearPassword() { try { sessionStorage.removeItem(PW_KEY); } catch (_) {} }
-  window.VNSL = Object.assign(window.VNSL || {}, { decryptBuffer, keyFor, fingerprint, isCryptoKey, savePassword, loadPassword, clearPassword });
+  window.VNSL = Object.assign(window.VNSL || {}, { decryptBuffer, keyFor, rawKeyFor, importRawKey, fingerprint, isCryptoKey, savePassword, loadPassword, clearPassword });
 })();

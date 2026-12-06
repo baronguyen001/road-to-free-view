@@ -23,6 +23,26 @@
     error.textContent = message || "";
     input.focus();
   }
+  function notify(text) {
+    const note = document.createElement("p");
+    note.className = "remember-note"; note.setAttribute("role", "status"); note.textContent = text;
+    app.prepend(note);
+    setTimeout(() => note.remove(), 8000);
+  }
+  /* Nhớ thiết bị: ưu tiên IndexedDB (khoá không xuất được), đọc lại để chắc đã lưu; không được thì
+   * dùng bản dự phòng (khoá thô, không phải mật khẩu). Báo kết quả cho người dùng thấy. */
+  async function rememberDevice(buffer, password) {
+    const fp = VNSL.fingerprint(buffer);
+    try {
+      const raw = await VNSL.rawKeyFor(buffer, password);
+      const key = await VNSL.importRawKey(raw);
+      const saved = await withTimeout(store.save(key, fp), 5000, false);
+      const back = saved ? await withTimeout(store.load(fp), 4000, null) : null;
+      if (back && VNSL.isCryptoKey(back)) { store.clearFallback(); notify("Đã nhớ thiết bị này. Lần sau trang mở thẳng."); return; }
+      if (store.saveFallback(raw, fp)) { notify("Đã nhớ thiết bị này (cách dự phòng). Lần sau trang mở thẳng."); return; }
+    } catch (_) {}
+    notify("Trình duyệt này không cho lưu (có thể đang ở chế độ Riêng tư). Lần sau vẫn phải gõ mật khẩu.");
+  }
   /* secret: mật khẩu vừa gõ, mật khẩu trong phiên tab, hoặc khoá AES đã nhớ trên thiết bị. */
   async function unlock(secret, opts) {
     const attempt = ++generation;
@@ -42,14 +62,11 @@
         VNSL.savePassword(secret);
         // Lưu khoá sau khi đã hiện nội dung, có hạn giờ: IndexedDB trên iOS Safari đôi khi treo,
         // không được để màn hình kẹt ở "Đang mở nội dung…".
-        if (opts && opts.remember && store) {
-          VNSL.keyFor(buffer, secret).then(key => withTimeout(store.save(key, VNSL.fingerprint(buffer)), 5000, false))
-            .catch(() => {});
-        }
+        if (opts && opts.remember && store) rememberDevice(buffer, secret);
       }
     } catch (err) {
       VNSL.clearPassword();
-      if (fromKey && store) await withTimeout(store.clear(), 3000, false);  // khoá không còn mở được thì bỏ, không thử mãi
+      if (fromKey && store) { store.clearFallback(); await withTimeout(store.clear(), 3000, false); }  // khoá không còn mở được thì bỏ, không thử mãi
       showGate(err.message || "Không mở được nội dung.");
     } finally { submit.disabled = false; }
   }
@@ -59,7 +76,7 @@
   logout.addEventListener("click", async () => {
     generation++;
     VNSL.clearPassword();
-    if (store) await withTimeout(store.clear(), 3000, false);  // đăng xuất = quên luôn thiết bị này
+    if (store) { store.clearFallback(); await withTimeout(store.clear(), 3000, false); }  // đăng xuất = quên luôn thiết bị này
     showGate("Đã đăng xuất.");
     history.replaceState(null, "", location.pathname);
   });
@@ -69,7 +86,9 @@
     if (!store || !store.isSupported()) return;
     try {
       const buffer = await fetchData();
-      const key = await withTimeout(store.load(VNSL.fingerprint(buffer)), 4000, null);
+      const fp = VNSL.fingerprint(buffer);
+      let key = await withTimeout(store.load(fp), 4000, null);
+      if (!key) { const raw = store.loadFallback(fp); if (raw) key = await VNSL.importRawKey(raw); }
       if (key) unlock(key, { buffer });
     } catch (_) { /* không mở tự động được thì để người dùng gõ mật khẩu */ }
   })();

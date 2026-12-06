@@ -40,5 +40,23 @@
     }, null);
   }
   function clear() { return run((store, set) => { store.delete(ID); set(true); }, false); }
-  window.VNSL = Object.assign(window.VNSL || {}, { unlockStore: { isSupported, save, load, clear } });
+  /* Dự phòng localStorage: khoá thô base64 + fingerprint, chỉ dùng khi IndexedDB không giữ được khoá. */
+  const LS_KEY = "vnsl-unlock-fallback";
+  function saveFallback(raw, fp) {
+    try {
+      const b64 = btoa(String.fromCharCode.apply(null, new Uint8Array(raw)));
+      localStorage.setItem(LS_KEY, JSON.stringify({ k: b64, fp }));
+      return localStorage.getItem(LS_KEY) !== null;
+    } catch (_) { return false; }
+  }
+  function loadFallback(fp) {
+    try {
+      const rec = JSON.parse(localStorage.getItem(LS_KEY) || "null");
+      if (!rec || !rec.k) return null;
+      if (rec.fp !== fp) { localStorage.removeItem(LS_KEY); return null; }
+      return Uint8Array.from(atob(rec.k), c => c.charCodeAt(0)).buffer;
+    } catch (_) { return null; }
+  }
+  function clearFallback() { try { localStorage.removeItem(LS_KEY); } catch (_) {} }
+  window.VNSL = Object.assign(window.VNSL || {}, { unlockStore: { isSupported, save, load, clear, saveFallback, loadFallback, clearFallback } });
 })();
