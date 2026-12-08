@@ -58,6 +58,7 @@
       input.value = "";
       error.textContent = "";
       gate.hidden = true; app.hidden = false; logout.hidden = false;
+      if (VNSL.initDashboard) VNSL.initDashboard(app);
       if (!fromKey) {
         VNSL.savePassword(secret);
         // Lưu khoá sau khi đã hiện nội dung, có hạn giờ: IndexedDB trên iOS Safari đôi khi treo,
