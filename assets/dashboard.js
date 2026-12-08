@@ -2,7 +2,7 @@
   "use strict";
   window.VNSL = window.VNSL || {};
   let root = null;
-  const tabs = ["today", "assets", "market", "plan"];
+  const tabs = ["today", "assets", "market", "plan", "read"];
   function save(mode) { try { localStorage.setItem("vnsl-detail-mode", mode); } catch (_) {} }
   function mode(value) {
     root.dataset.mode = value === "expert" ? "expert" : "compact";
